@@ -1,0 +1,18 @@
+[project]
+name = "tkjso"
+version = "0.1.0"
+description = "Tools to handle a json configuration file"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+test = [
+    "pytest>=9.2.0",
+]
