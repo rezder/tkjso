@@ -1,0 +1,624 @@
+import tkinter as tk
+import math
+
+from tkjso.fld import Fld
+from tkjso.jsoflds import Jso
+from tkjso.layout import BORDER_COLOR_ERR as BCE
+from tkjso import empty
+
+
+def strRaise(txt: str) -> str:
+    """ Raise af value error if empty
+    string. Used to handle non mandatory
+    strings.
+    """
+    if txt == "":
+        raise ValueError()
+    return txt
+
+
+class GuiFldLink:
+    """
+    This link is used to connect to TkFlds.
+    """
+    def __init__(self, dpFld: Fld, foreignFld: Fld, isFilter: bool = False):
+        """
+        :param dpFld: The field to display from the linked dict
+        :param foreignFld: The field that provide the foreign key
+        :return: Returns the link
+        """
+        self.dpFld = dpFld
+        self.foreignFld = foreignFld
+        self.isFilter = isFilter
+
+    def __repr__(self) -> str:
+        txt = "GuiFldLink: {}->{},Filter: {}".format(self.foreignFld,
+                                                     self.dpFld,
+                                                     self.isFilter)
+        return txt
+
+
+class TkFld:
+    def __init__(self,
+                 parent: tk.Frame,
+                 fld: Fld,
+                 width: int,
+                 noCap: bool,
+                 empty: int,
+                 isMan: bool,
+                 default,
+                 isJson: bool,
+                 linkDef: GuiFldLink,
+                 isKey: bool
+                 ):
+        self.parent = parent
+        self.fld = fld
+        self.width = width
+        self.noCap = noCap
+        self.empty = empty
+        self.isMan = isMan
+        self.isJson = isJson
+        self.linkDef = linkDef
+        self.isKey = isKey
+        self.filter: list | None = None
+        self.jsoFilter = None
+
+        self.id = fld.jId
+        self.default = default
+        if self.default is None:
+            self.defaultStr = ""
+        else:
+            self.defaultStr = self.toStr(default)
+        self.mainFrame = tk.Frame(self.parent)
+        self.mainFrame.config(highlightbackground=BCE)
+        self.mainFrame.config(highlightthickness=0)
+        txt = "{}:  ".format(self.fld.header)
+        self.fldVar = tk.StringVar(value=self.defaultStr)
+        self.fldHead = None
+        self.column = 0
+        self.isVis = True
+        self.traceIds: list[str] = list()
+        self.mainFrame.bind("<Destroy>", self.on_close, add="+")
+        self.mainFrame.columnconfigure(0, weight=1)
+        if not self.noCap:
+            self.mainFrame.columnconfigure(1, weight=1)
+            self.mainFrame.columnconfigure(0, weight=0)
+            txt = "{}:  ".format(self.fld.header)
+            self.fldHead = tk.Label(self.mainFrame, text=txt)
+            self.fldHead.grid(row=0, column=0)
+            self.column = 1
+
+    def addTraceOnVar(self, fn):
+        """ trace_add is danger as it reference collector
+        keep it here and clean it up.
+        """
+        trace_id = self.fldVar.trace_add("write", fn)
+        self.traceIds.append(trace_id)
+
+    def on_close(self, event):
+        if event.widget is self.mainFrame:
+            for ids in self.traceIds:
+                self.fldVar.trace_remove("write", ids)
+            self.traceIds.clear()
+
+    def addWidget(self, widget):
+        if self.noCap:
+            widget.grid(sticky="ew", row=0, column=self.column)
+        else:
+            widget.grid(sticky="e", row=0, column=self.column)
+
+    def show(self, inData):
+        data = self.defaultStr
+        if inData is not None:
+            data = self.toStr(inData)
+        elif self.isMan:
+            txt = f"None is for non mandatory field only. Field: {self.fld}"
+            raise ValueError(txt)
+        self.fldVar.set(data)
+
+    def bindHead(self, seq: str, cb):  # TODO maybe we need the 3.argument add
+        if not self.noCap:  # without add it replaces the bonds
+            self.fldHead.bind(seq, cb)
+
+    def unbindHead(self, seq: str):
+        if not self.noCap:
+            self.fldHead.unbind(seq)
+
+    def bind(self, seq: str, cb):
+        pass
+
+    def unbind(self, seq: str):
+        pass
+
+    def postChgAdd(self, cb):
+        pass
+
+    def postChgRemov(self):
+        pass
+
+    def setVis(self, isVis: bool):
+        self.isVis = isVis
+
+    def isEmpty(self):
+        return "" == self.fldVar.get()
+
+    def isInput(self):
+        return False
+
+    def get(self):
+        """
+        translate the string value if possible and
+        retuns it. Even if validated this function
+        may fails in case of non mandatory int.
+        str will never fail use strRaise
+        for non madatory strings.
+        :raises: ValueError if translation fails
+        """
+        data = None
+        try:
+            data = self.fromStr(self.fldVar.get())
+        except (ValueError, KeyError):
+            pass
+        return data
+
+    def clear(self):
+        if self.filter is not None and self.default is not None:
+            if self.default in self.filter:
+                self.show(self.default)
+            else:
+                self.show(self.filter[0])
+        else:
+            self.fldVar.set(self.defaultStr)
+        self.mainFrame.config(highlightthickness=0)
+
+    def validate(self) -> bool:
+        isOk = True
+        self.setError(not isOk)
+        v = self.get()
+        if v is None:  # Failed translation
+            if self.isEmpty():  # No garbage
+                if self.isMan:  # None is not Ok
+                    isOk = False
+            else:
+                isOk = False
+        else:
+            if type(v) is str:
+                if self.isEmpty() and self.empty == empty.noEmpty:
+                    isOk = False
+            elif type(v) is float:
+                if math.isnan(v):
+                    if self.empty in [empty.noNaN, empty.noNaNZero]:
+                        isOk = False
+                elif v == 0 and self.empty == empty.noZero:
+                    isOk = False
+            elif type(v) is int and self.empty == empty.noZero:
+                if v == 0:
+                    isOk = False
+
+            if self.filter is not None and isOk is True:
+                if v not in self.filter:
+                    isOk = False
+        if not isOk:
+            self.setError(True)
+        return isOk
+
+    def setError(self, isError: bool):
+        if isError:
+            self.mainFrame.config(highlightthickness=3)
+        else:
+            self.mainFrame.config(highlightthickness=0)
+
+    def setForeignJso(self, jso: Jso):
+        if self.jsoFilter is not None:
+            self.jsoFilter.replaceItems(jso)
+        else:
+            self.jsoFilter = JsoFilter(jso,
+                                       self.linkDef)
+            self.jsoFilter.setTkFld(self)
+
+    def setFilter(self, filter: list):
+        self.filter = filter
+
+    def toStr(self, value) -> str:
+        if self.jsoFilter is None:
+            return self.fld.toStr(value)
+        else:
+            return self.jsoFilter.toStr(value)
+
+    def fromStr(self, txt):
+        if self.jsoFilter is None:
+            return self.fld.fromStr(txt)
+        else:
+            return self.jsoFilter.fromStr(txt)
+
+
+class FldLabel(TkFld):
+    def __init__(self, parent: tk.Frame, fld: Fld, width: int,
+                 noCap=False, empty=empty.ok, isMan=True, default=None,
+                 isJson=True, linkDef=None, isKey=False):
+        super().__init__(parent, fld, width, noCap,
+                         empty, isMan, default, isJson, linkDef, isKey)
+        align = self.getAlign()
+        self.fldLabelOut = tk.Label(self.mainFrame,
+                                    textvariable=self.fldVar,
+                                    anchor=align,
+                                    width=self.width
+                                    )
+        self.addWidget(self.fldLabelOut)
+
+    def getAlign(self):
+        align = tk.CENTER
+        if self.fld.align == "e":
+            align = tk.E
+        elif self.fld.align == "w":
+            align = tk.W
+        return align
+
+    #  May add post change with trace_add on stringVar
+
+    def bind(self, seq: str, cb):
+        self.fldLabelOut.bind(seq, cb)
+
+    def unbind(self, seq: str):
+        self.fldLabelOut.unbind(seq)
+
+
+class FldLabelHead(FldLabel):
+    def __init__(self, parent: tk.Frame, fld: Fld):
+        super().__init__(parent, fld, None, noCap=True, isJson=False)
+        self.show(self.fld.shortHeader)
+
+    def addWidget(self, widget):
+        widget.grid(row=0, column=self.column)
+
+    def toStr(self, value) -> str:
+        return value
+
+    def fromStr(self, txt: str):
+        raise Exception("Should not be use")
+        return self.fld.fromStr(txt)
+
+    def getAlign(self):
+        return tk.CENTER
+
+
+class FldEntry(TkFld):
+    def __init__(self, parent: tk.Frame, fld: Fld, width: int,
+                 noCap=False, empty=empty.ok, isMan=True,
+                 default=None, isJson=True,
+                 isDisable=False, linkDef=None, isKey=False):
+        super().__init__(parent, fld, width, noCap,
+                         empty, isMan, default, isJson, linkDef, isKey)
+        align = "left"
+        if self.fld.align == "e":
+            align = "right"
+        state = tk.NORMAL
+        if isDisable:
+            state = tk.DISABLED
+        self.fldEntry = tk.Entry(self.mainFrame,
+                                 textvariable=self.fldVar,
+                                 justify=align,
+                                 width=self.width,
+                                 state=state
+                                 )
+        self.addWidget(self.fldEntry)
+
+    def isInput(self):
+        return True
+
+    def postChgAdd(self, cb):
+        self.postChg = cb
+        self.fldEntry.bind("<FocusOut>", self.postChgCb)
+        # maybe use fldvar.trace.add()
+        # this is always a problem
+
+    def postChgRemov(self):
+        self.postChg = None
+        self.fldEntry.ubind("<FocusOut>")
+
+    def postChgCb(self, event):
+        if self.postChg is not None:
+            self.postChg()
+
+    def bind(self, seq: str, cb):
+        self.fldEntry.bind(seq, cb)
+
+    def unbind(self, seq: str):
+        self.fldEntry.unbind(seq)
+
+
+class FldBool(TkFld):
+    def __init__(self,
+                 parent: tk.Frame,
+                 fld: Fld,
+                 default: bool = False,
+                 noCap: bool = False,
+                 isJson: bool = True,
+                 linkDef: GuiFldLink | None = None,
+                 isDisable: bool = False):
+
+        super().__init__(parent, fld, 1, noCap, empty=empty.ok, isMan=True,
+                         default=default, isJson=isJson,
+                         linkDef=linkDef, isKey=False)
+        state = tk.NORMAL
+        if isDisable:
+            state = tk.DISABLED
+
+        self.fldCheck = tk.Checkbutton(self.mainFrame,
+                                       variable=self.fldVar,
+                                       onvalue="1",
+                                       offvalue="",
+                                       # command=fn,
+                                       # selectcolor="#1a1a1a",
+                                       state=state)
+        # The selectcolor is background of the checkmark.
+        # The checkmark looks to be fg color.
+        # Default selectcolor is white and classes with
+        # selectcolor on Arch on Raspberry fg is dark
+        # Checkmark have no fg. The hack uses
+        # bg on frame to guess fg
+        txtcolor: str = self.parent.cget("bg")
+        if int(txtcolor[1:3], 16) < 100:
+            self.fldCheck.config(selectcolor="#1a1a1a")
+
+        self.addWidget(self.fldCheck)
+
+    def postChgAdd(self, cb):
+        self.fldCheck.config(command=cb)
+
+    def postChgRemov(self):
+        self.fldCheck.config(command=None)
+
+    def isInput(self):
+        return True
+
+    def bind(self, seq: str, cb):
+        self.fldCheck.bind(seq, cb)
+
+    def unbind(self, seq: str):
+        self.fldCheck.unbind(seq)
+
+    def toStr(self, value) -> str:
+        txt = ""
+        if value:
+            txt = "1"
+        return txt
+
+    def fromStr(self, txt):
+        value = bool(txt)
+        return value
+
+
+class FldOpt(TkFld):
+    def __init__(self,
+                 parent: tk.Frame,
+                 fld: Fld,
+                 width: int,
+                 options: list,
+                 default=None,
+                 noCap=False,
+                 isJson=True,
+                 linkDef=None,
+                 isKey=False):
+
+        super().__init__(parent, fld, width, noCap, empty.ok, True,
+                         default, isJson, linkDef, isKey)
+
+        self.strOptions: list[str] = list()
+        if self.default is None or options is None:
+            self.strOptions.append("")
+        else:
+            if options is not None:
+                if default not in options:
+                    errTxt = f"Default:{default} is not option:{options}"
+                    raise ValueError(errTxt)
+
+        if options is None:
+            options = list()
+        for i in options:
+            self.strOptions.append(self.toStr(i))
+
+        self.fldOpt = tk.OptionMenu(self.mainFrame,
+                                    self.fldVar,
+                                    *self.strOptions)
+        self.fldOpt.config(width=self.width)
+        self.addWidget(self.fldOpt)
+
+    def isInput(self):
+        return True
+
+    def postChgAdd(self, cb):
+        self.fldOpt.config(command=cb)
+
+    def postChgRemov(self):
+        self.fldCheck.config(command=None)
+
+    def bind(self, seq: str, cb):
+        self.fldOpt.bind(seq, cb)
+
+    def unbind(self, seq: str):
+        self.fldOpt.unbind(seq)
+
+    def addOpt(self, opt):
+        if self.jsoFilter is not None:
+            raise Exception("Not possibel with json ")
+        strOpt = self.toStr(opt)
+        if strOpt not in self.strOptions:
+            self.strOptions.append(strOpt)
+            menu = self.fldOpt['menu']
+            menu.add_command(label=strOpt, command=tk._setit(self.fldVar,
+                                                             strOpt))
+
+    def removeOpt(self, opt):
+        if self.jsoFilter is not None:
+            raise Exception("Not possibel with json")
+        strOpt = self.toStr(opt)
+        ix = self.strOptions.index(strOpt)  # raise ValueError
+        if self.defaultStr == strOpt or self.fldVar.get() == strOpt:
+            raise ValueError
+        self.strOptions.remove(strOpt)
+        menu = self.fldOpt['menu']
+        menu.delete(ix)
+
+    def replaceOpts(self, opts: list):
+        strOpts = list()
+        menu = self.fldOpt['menu']
+        if self.default is None:
+            strOpts.append("")
+        for opt in opts:
+            so = self.toStr(opt)
+            strOpts.append(so)
+        value = self.fldVar.get()
+        if value not in strOpts:
+            self.show(opts[0])
+        menu.delete(0, 'end')
+        for strOpt in strOpts:
+            menu.add_command(label=strOpt, command=tk._setit(self.fldVar,
+                                                             strOpt))
+        self.strOptions = strOpts
+
+    def setFilter(self, options):
+        super().setFilter(options)
+        self.replaceOpts(options)
+
+
+class JsoFilter:
+    def __init__(self, items: dict, linkDef: GuiFldLink):
+        self.slaveFilters: list[JsoFilter] = list()
+        self.items = items
+        self.linkDef = linkDef
+        self.negfilter = set()
+        self.isMaster = False
+        if linkDef is None:
+            self.isMaster = True
+        else:
+            self.dpFld = linkDef.dpFld
+        self.isCbIgnore = False
+        self.sortList = self.creaSortedOptions()
+
+    def setTkFld(self, tkFld: TkFld):
+        self.tkFld = tkFld
+        self.tkFld.setFilter(self.sortList)
+        if self.isMaster:
+            self.setFldChgCb(self.fldChgCb)
+
+    def setSlave(self, slaveTkFld: TkFld):
+        slaveTkFld.setForeignJso(self.items)
+        slaveFilter = slaveTkFld.jsoFilter
+        self.slaveFilters.append(slaveFilter)
+        slaveFilter.setFldChgCb(self.slaveCb)
+        v = self.tkFld.get()
+        if v is not None:
+            self.ignoreCb = True
+            slaveFilter.setKeyDpValue(v)
+            self.ignoreCb = False
+        else:
+            self.updFilter()
+
+    def setFldChgCb(self, fn):
+        self.tkFld.addTraceOnVar(fn)
+
+    def fldChgCb(self, var, index, mode):
+        """
+        Call back for master when strVar changes
+        """
+        v = self.tkFld.get()
+        if v is not None and v in self.tkFld.filter:
+            for slave in self.slaveFilters:
+                self.ignoreCb = True
+                slave.setKeyDpValue(v)
+            self.ignoreCb = False
+
+    def updFilter(self):
+        removes = set()
+        for slave in self.slaveFilters:
+            negSet = slave.negFilter()
+            removes = removes.union(negSet)
+        no = len(self.items)
+        if no - len(removes) == 1:
+            #  removes.clear()
+            all = set(self.items.keys())
+            v = all.difference(removes).pop()
+            if v != self.tkFld.get():
+                self.tkFld.show(v)
+        elif len(removes) == no:
+            self.tkFld.clear()
+            removes.clear()
+        if removes != self.negfilter:
+            self.negfilter = removes
+            options = self.creaSortedOptions()
+            self.tkFld.setFilter(options)
+            curVal = self.tkFld.get()
+            if curVal is not None:
+                if curVal not in options:
+                    self.tkFld.clear()
+
+    def slaveCb(self, var, index, mode):
+        if not self.isCbIgnore:
+            self.updFilter()
+
+    def setKeyDpValue(self, key):
+        if key is not None:
+            v = self.items[key][self.dpFld.jId]
+            self.tkFld.show(v)
+
+    def negFilter(self) -> set:
+        res = set()
+        if self.linkDef.isFilter:
+            value = self.tkFld.get()
+            isEmpty = self.tkFld.isEmpty()
+            for key in self.items.keys():
+                isOk = True
+                if not isEmpty:
+                    if value is None:
+                        isOk = False
+                    else:
+                        isOk = self.items[key][self.dpFld.jId] == value
+                if not isOk:
+                    res.add(key)
+        return res
+
+    def creaSortedOptions(self) -> list:
+        sortList = list()
+        if self.isMaster:
+            temp = list(sorted(self.items.keys()))
+            for v in self.negfilter:
+                temp.remove(v)
+            sortList.extend(temp)
+        else:
+            s = set()
+            for r in self.items.values():
+                s.add(r[self.dpFld.jId])
+            ll = list(sorted(s))
+            sortList.extend(ll)
+        return sortList
+
+    def replaceItems(self, items: dict) -> list:
+        self.items = items
+        self.negfilter.clear()
+        self.sortList = self.creaSortedOptions()
+        self.tkFld.setFilter(self.sortList)
+        for slave in self.slaveFilters:
+            slave.replaceItems(items)
+
+    def isValue(self, value) -> bool:
+        isIn = value in self.sortList
+        return isIn
+
+    def toStr(self, value) -> str:
+        res = ""
+        if value is not None:
+            if self.isMaster:
+                res = self.tkFld.fld.toStr(value)
+            else:
+                res = self.dpFld.toStr(value)
+        return res
+
+    def fromStr(self, txt):
+        res = None
+        if txt != "":
+            if self.isMaster:
+                res = self.tkFld.fld.fromStr(txt)
+            else:
+                res = self.dpFld.fromStr(txt)
+        return res
